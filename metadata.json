@@ -1,0 +1,8 @@
+{
+  "name": "Superlimpo- BioSite \u0026 Catálogo",
+  "description": "Somos a Superlimpo, vendemos produtos de limpeza direto de fábrica. Entregas em toda região de Ponta Porã e Pedro Juan Caballero. Kits econômicos, Linha Dona de Casa e Linha Empresas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
