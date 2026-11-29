@@ -44,8 +44,7 @@ export const SUPERLIMPO_KNOWLEDGE_BASE = {
   canais: {
     whatsapp: '67998342469',
     whatsappLink: WA_URL,
-    siteOficial: 'https://superlimpoprodutosdelimpeza.lovable.app/',
-    chavePix: '67993174612',
+    siteOficial: 'https://biositesaisuperlimpoai.netlify.app/',
     instagram:
       'https://www.instagram.com/superlimpoprodutosdelimpeza?exln=YTQxenNhaXB0ejdn',
     perfilGoogle: 'https://g.co/kgs/NzjgPj',
@@ -115,7 +114,7 @@ const LIA_FAQS: LiaFaqItem[] = [
   {
     id: 'e-pix',
     pergunta: 'Qual a chave Pix da Superlimpo?',
-    resposta: `Nossa chave Pix é: 67993174612.\n\nSe precisar enviar o comprovante ou fazer seu pedido, chame no WhatsApp: ${WA_URL}`,
+    resposta: `Nossa chave Pix é: {{PIX_KEY}}.\n\nSe precisar enviar o comprovante ou fazer seu pedido, chame no WhatsApp: ${WA_URL}`,
   },
   {
     id: 'e-nf',
@@ -224,13 +223,18 @@ function normalizeText(text: string): string {
     .replace(/\btbm\b/g, 'tambem');
 }
 
-function getLiaReply(query: string, history: ChatMessage[]): string {
+function getLiaReply(
+  query: string,
+  history: ChatMessage[],
+  pixKey: string
+): string {
+  const withPix = (text: string) => text.replace(/\{\{PIX_KEY\}\}/g, pixKey);
   const q = normalizeText(query);
 
   // 1. Exact FAQ suggestion match
   for (const item of LIA_FAQS) {
     if (q === normalizeText(item.pergunta)) {
-      return item.resposta;
+      return withPix(item.resposta);
     }
   }
 
@@ -459,7 +463,7 @@ function getLiaReply(query: string, history: ChatMessage[]): string {
     return LIA_FAQS.find((f) => f.id === 'e-horarios')!.resposta;
   }
   if (q.includes('pix') || q.includes('chave')) {
-    return LIA_FAQS.find((f) => f.id === 'e-pix')!.resposta;
+    return withPix(LIA_FAQS.find((f) => f.id === 'e-pix')!.resposta);
   }
   if (q.includes('nota fiscal') || q.includes('nf') || q.includes('recibo') || q.includes('fiscal')) {
     return LIA_FAQS.find((f) => f.id === 'e-nf')!.resposta;
@@ -571,8 +575,10 @@ function renderFormattedText(text: string, isUser: boolean): React.ReactNode[] {
 
 export function LiaAssistantCard({
   whatsappNumber,
+  pixKey,
 }: {
   whatsappNumber: string;
+  pixKey: string;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -618,7 +624,7 @@ export function LiaAssistantCard({
     }
 
     window.setTimeout(() => {
-      const reply = getLiaReply(content, updatedHistory);
+      const reply = getLiaReply(content, updatedHistory, pixKey);
       setMessages((prev) => [
         ...prev,
         {

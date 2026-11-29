@@ -31,6 +31,11 @@ import { LiaAssistantCard } from './components/LiaAssistantCard';
 
 type ThemeMode = 'dark' | 'light';
 const THEME_STORAGE_KEY = 'superlimpo-theme';
+const PROMO_END_STORAGE_KEY = 'superlimpo-promo-end-v1';
+const PROMO_CLOSED_SESSION_KEY = 'superlimpo-promo-closed-session';
+
+// Trocar pela chave Pix de cada cliente
+export const PIX_KEY = 'CHAVE-PIX-DO-CLIENTE';
 
 const BANNER_IMG = '/assets/superlimpo/banner-superlimpo.png';
 const LOGO_IMG = '/assets/superlimpo/logo-superlimpo.png';
@@ -69,18 +74,12 @@ interface CatalogProduct {
 const STORE_CONFIG = {
   whatsappNumber: '5567998342469',
   whatsappDisplay: '+55 (67) 99834-2469',
-  pixKey: '67993174612',
+  pixKey: PIX_KEY,
   email: 'superlimpoprodutos@gmail.com',
-  officialSiteUrl: 'https://superlimpoprodutosdelimpeza.lovable.app/',
   instagramUrl:
     'https://www.instagram.com/superlimpoprodutosdelimpeza?exln=YTQxenNhaXB0ejdn',
   googleMapsUrl: 'https://share.google/UCCXWFvQdBxv3jnTb',
   channels: [
-    {
-      name: 'Nosso Site Oficial · Superlimpo',
-      subtitle: 'Acesse a loja virtual e confira nossas ofertas',
-      url: 'https://superlimpoprodutosdelimpeza.lovable.app/',
-    },
     {
       name: 'Como Chegar · Região de Entrega',
       subtitle: 'Ponta Porã MS e Pedro Juan Caballero',
@@ -392,53 +391,92 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('Tudo');
   const [cart, setCart] = useState<Record<string, number>>({});
   const [isCartModalOpen, setIsCartModalOpen] = useState(false);
+  const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
   const [pixCopied, setPixCopied] = useState(false);
 
-  // Modal de Promoção do Kit ao rolar a tela + Cronômetro regressivo
+  // Modal de Promoção do Kit ao rolar a tela + Cronômetro persistente (não reinicia)
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
-  const [hasTriggeredPromoModal, setHasTriggeredPromoModal] = useState(false);
-  const [promoSecondsLeft, setPromoSecondsLeft] = useState<number>(() => {
+  const [hasTriggeredPromoModal, setHasTriggeredPromoModal] = useState<boolean>(
+    () => {
+      try {
+        return sessionStorage.getItem(PROMO_CLOSED_SESSION_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+  );
+  const [promoEndTime] = useState<number>(() => {
     try {
-      const savedEnd = sessionStorage.getItem('superlimpo-promo-end');
+      const savedEnd = localStorage.getItem(PROMO_END_STORAGE_KEY);
       if (savedEnd) {
-        const remaining = Math.floor((Number(savedEnd) - Date.now()) / 1000);
-        if (remaining > 0 && remaining <= 15 * 60) {
-          return remaining;
+        const parsed = Number(savedEnd);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          return parsed;
         }
       }
       const newEnd = Date.now() + 15 * 60 * 1000;
-      sessionStorage.setItem('superlimpo-promo-end', String(newEnd));
+      localStorage.setItem(PROMO_END_STORAGE_KEY, String(newEnd));
+      return newEnd;
+    } catch {
+      return Date.now() + 15 * 60 * 1000;
+    }
+  });
+  const [promoSecondsLeft, setPromoSecondsLeft] = useState<number>(() =>
+    Math.max(0, Math.floor((promoEndTime - Date.now()) / 1000))
+  );
+
+  const closePromoModal = () => {
+    setIsPromoModalOpen(false);
+    setHasTriggeredPromoModal(true);
+    try {
+      sessionStorage.setItem(PROMO_CLOSED_SESSION_KEY, '1');
     } catch {
       // Ignore storage errors
     }
-    return 15 * 60;
-  });
+  };
 
   useEffect(() => {
+    if (promoSecondsLeft <= 0) {
+      setIsPromoModalOpen(false);
+      return;
+    }
+
     const timer = window.setInterval(() => {
-      setPromoSecondsLeft((prev) => {
-        if (prev <= 1) {
-          try {
-            sessionStorage.setItem(
-              'superlimpo-promo-end',
-              String(Date.now() + 15 * 60 * 1000)
-            );
-          } catch {
-            // Ignore storage errors
-          }
-          return 15 * 60;
-        }
-        return prev - 1;
-      });
+      const remaining = Math.max(
+        0,
+        Math.floor((promoEndTime - Date.now()) / 1000)
+      );
+      setPromoSecondsLeft(remaining);
+      if (remaining <= 0) {
+        setIsPromoModalOpen(false);
+        window.clearInterval(timer);
+      }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, []);
+  }, [promoEndTime, promoSecondsLeft]);
 
   useEffect(() => {
-    if (hasTriggeredPromoModal) return;
+    if (hasTriggeredPromoModal || promoSecondsLeft <= 0) return;
 
     const handleScroll = () => {
+      try {
+        if (sessionStorage.getItem(PROMO_CLOSED_SESSION_KEY) === '1') {
+          setHasTriggeredPromoModal(true);
+          return;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      const remaining = Math.max(
+        0,
+        Math.floor((promoEndTime - Date.now()) / 1000)
+      );
+      if (remaining <= 0) {
+        setPromoSecondsLeft(0);
+        setHasTriggeredPromoModal(true);
+        return;
+      }
       if (window.scrollY >= 320) {
         setHasTriggeredPromoModal(true);
         setIsPromoModalOpen(true);
@@ -447,17 +485,19 @@ export default function App() {
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [hasTriggeredPromoModal]);
+  }, [hasTriggeredPromoModal, promoEndTime, promoSecondsLeft]);
 
   useEffect(() => {
-    if (!isPromoModalOpen) return;
+    if (!isPromoModalOpen && !isTermsModalOpen && !isCartModalOpen) return;
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setIsPromoModalOpen(false);
+        if (isPromoModalOpen) closePromoModal();
+        if (isTermsModalOpen) setIsTermsModalOpen(false);
+        if (isCartModalOpen) setIsCartModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -466,7 +506,7 @@ export default function App() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isPromoModalOpen]);
+  }, [isPromoModalOpen, isTermsModalOpen, isCartModalOpen]);
 
   const promoTimeParts = useMemo(() => {
     const hours = Math.floor(promoSecondsLeft / 3600);
@@ -780,7 +820,7 @@ export default function App() {
                 <small className="text-slate-600 dark:text-[#94a3b8] text-xs">
                   {pixCopied
                     ? 'Cole no aplicativo do seu banco para transferir'
-                    : 'Toque para copiar a chave Pix (Celular)'}
+                    : 'Toque para copiar a chave Pix'}
                 </small>
               </div>
             </div>
@@ -817,14 +857,14 @@ export default function App() {
         <section className="px-5 py-5 space-y-4">
           <SectionHeading
             title="Veja na prática"
-            subtitle="Superlimpo Produtos de Limpeza Direto de Fábrica"
+            subtitle="Superlimpo: entrega rápida em Ponta Porã"
           />
 
           <div className="rounded-3xl overflow-hidden border border-slate-200 dark:border-[#23375e] bg-black shadow-xl aspect-[9/16] max-h-[540px] mx-auto">
             <iframe
               className="w-full h-full"
               src="https://www.youtube.com/embed/NA0t9I4CSls"
-              title="Superlimpo Produtos de Limpeza"
+              title="Superlimpo: entrega rápida em Ponta Porã"
               frameBorder="0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
@@ -835,15 +875,19 @@ export default function App() {
               href="https://youtube.com/shorts/NA0t9I4CSls?is=2Lm50yj3M3qJsIL3"
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="Superlimpo: entrega rápida em Ponta Porã - Assistir no YouTube"
               className="inline-block text-xs text-slate-500 dark:text-[#94a3b8] hover:text-[#1A56DB] dark:hover:text-[#38bdf8] transition"
             >
-              Assistir no YouTube
+              Superlimpo: entrega rápida em Ponta Porã · Assistir no YouTube
             </a>
           </div>
         </section>
 
         {/* 4.5 CARD DA LIA - ATENDENTE VIRTUAL INTELIGENTE */}
-        <LiaAssistantCard whatsappNumber={STORE_CONFIG.whatsappNumber} />
+        <LiaAssistantCard
+          whatsappNumber={STORE_CONFIG.whatsappNumber}
+          pixKey={PIX_KEY}
+        />
 
         {/* 5. VITRINE DE PRODUTOS E PROMOÇÕES (COTAÇÃO DIRETA) */}
         <section className="px-5 py-4 space-y-4">
@@ -1064,15 +1108,15 @@ export default function App() {
                 Qual a chave Pix da Superlimpo e emitem Nota Fiscal?
               </summary>
               <p className="text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
-                Nossa chave Pix (Celular) é <b>67993174612</b>. Não emitimos
-                Nota Fiscal, trabalhamos apenas com Recibo.
+                Nossa chave Pix é <b>{PIX_KEY}</b>. Não emitimos Nota Fiscal,
+                trabalhamos apenas com Recibo.
               </p>
             </details>
           </div>
         </section>
 
         {/* 8. RODAPÉ COMPLETO */}
-        <footer className="relative mt-6 px-5 pt-10 pb-28 text-center bg-[#080d1a] dark:bg-[#070b14] text-white border-t border-[#23375e] overflow-hidden">
+        <footer className="relative mt-6 px-5 pt-10 pb-36 sm:pb-32 text-center bg-[#080d1a] dark:bg-[#070b14] text-white border-t border-[#23375e] overflow-hidden">
           {/* Brilho radial sutil no topo direito */}
           <div className="pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-[#1A56DB]/25 blur-3xl" />
 
@@ -1144,7 +1188,7 @@ export default function App() {
             <div className="pt-2 space-y-3">
               <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-200 font-medium">
                 <span className="inline-flex items-center gap-1">
-                  <span className="text-[#38bdf8]">❖</span> Pix (67993174612)
+                  <span className="text-[#38bdf8]">❖</span> Pix ({PIX_KEY})
                 </span>
                 <span className="text-slate-600">•</span>
                 <span className="inline-flex items-center gap-1">
@@ -1221,7 +1265,7 @@ export default function App() {
               </div>
 
               {/* Créditos Rodapé */}
-              <div className="space-y-1 text-xs text-[#94a3b8]">
+              <div className="space-y-1.5 text-xs text-[#94a3b8]">
                 <div className="flex items-center justify-center gap-2">
                   <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-[#1A56DB] to-[#38bdf8] text-white font-extrabold text-[10px] flex items-center justify-center">
                     S
@@ -1229,22 +1273,17 @@ export default function App() {
                   <span>
                     <b className="text-slate-200">
                       Superlimpo Produtos de Limpeza
-                    </b>{' '}
-                    · BiositesAi
+                    </b>
                   </span>
                 </div>
-                <p>
-                  <a
-                    href={STORE_CONFIG.officialSiteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:text-white transition"
+                <p className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsTermsModalOpen(true)}
+                    className="text-[11px] text-[#94a3b8] hover:text-white underline underline-offset-2 transition cursor-pointer"
                   >
-                    superlimpoprodutosdelimpeza.lovable.app
-                  </a>
-                </p>
-                <p className="text-[11px] text-[#94a3b8] pt-0.5">
-                  Termos de uso e privacidade
+                    Termos de uso e privacidade
+                  </button>
                 </p>
               </div>
             </div>
@@ -1253,26 +1292,26 @@ export default function App() {
       </main>
 
       {/* MODAL DA PROMOÇÃO DO KIT (CARD GRANDE AO ROLAR A TELA) */}
-      {isPromoModalOpen && (
+      {isPromoModalOpen && promoSecondsLeft > 0 && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="promo-kit-modal-title"
-          onClick={() => setIsPromoModalOpen(false)}
+          onClick={closePromoModal}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="relative w-full max-w-[430px] my-auto rounded-3xl bg-[#0b1120] border border-[#38bdf8]/40 shadow-2xl shadow-[#1A56DB]/45 overflow-hidden text-white"
           >
-            {/* Botão Fechar */}
+            {/* Botão Fechar Grande */}
             <button
               type="button"
-              onClick={() => setIsPromoModalOpen(false)}
+              onClick={closePromoModal}
               aria-label="Fechar promoção"
-              className="absolute top-3 right-3 z-20 w-9 h-9 rounded-full bg-black/70 hover:bg-black/90 border border-white/25 text-white flex items-center justify-center backdrop-blur-sm transition cursor-pointer"
+              className="absolute top-3 right-3 z-20 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-black/80 hover:bg-black border-2 border-white/40 text-white flex items-center justify-center backdrop-blur-sm shadow-lg transition cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-6 h-6" />
             </button>
 
             {/* Imagem em Destaque do Kit Promoção */}
@@ -1347,7 +1386,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setIsPromoModalOpen(false)}
+                onClick={closePromoModal}
                 className="block w-full text-center text-[11px] font-medium text-[#94a3b8] hover:text-white transition cursor-pointer pt-0.5"
               >
                 Agora não, continuar vendo o catálogo
@@ -1357,10 +1396,82 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL TERMOS DE USO E PRIVACIDADE */}
+      {isTermsModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="terms-modal-title"
+          onClick={() => setIsTermsModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#131f37] border border-slate-200 dark:border-[#23375e] p-5 pb-7 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3
+                id="terms-modal-title"
+                className="text-base font-bold text-slate-900 dark:text-white"
+              >
+                Termos de uso e privacidade
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsTermsModalOpen(false)}
+                aria-label="Fechar termos de uso e privacidade"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-left">
+              <p>
+                <b>Uso dos dados:</b> Este catálogo online não armazena dados
+                pessoais em servidores externos. As informações que você envia
+                ao montar um pedido ou clicar nos botões de contato são usadas
+                exclusivamente para atendimento, orçamento e entrega via
+                WhatsApp pela equipe da <b>Superlimpo Produtos de Limpeza</b>.
+              </p>
+              <p>
+                <b>Armazenamento local:</b> Utilizamos apenas recursos locais do
+                seu navegador (como preferência de tema claro/escuro e controle
+                de exibição de ofertas) para melhorar sua experiência de
+                navegação.
+              </p>
+              <p>
+                <b>Preços e entregas:</b> Os valores, disponibilidade de
+                produtos e condições de entrega em Ponta Porã/MS e Pedro Juan
+                Caballero são confirmados diretamente no atendimento pelo
+                WhatsApp.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsTermsModalOpen(false)}
+              className="block w-full py-3 text-center rounded-full bg-gradient-to-r from-[#1A56DB] to-[#0284c7] text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-[#1A56DB]/30 cursor-pointer"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* MODAL DO PEDIDO / CARRINHO */}
       {isCartModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#131f37] border border-slate-200 dark:border-[#23375e] p-5 space-y-4 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Seu pedido"
+          onClick={() => setIsCartModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 pb-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#131f37] border border-slate-200 dark:border-[#23375e] p-5 pb-8 sm:pb-6 space-y-4 shadow-2xl"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <ShoppingBag className="w-5 h-5 text-[#38bdf8]" />
@@ -1369,7 +1480,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsCartModalOpen(false)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-white"
+                aria-label="Fechar pedido"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1450,39 +1562,41 @@ export default function App() {
       )}
 
       {/* 10. BOTÕES FLUTUANTES (CATÁLOGO + WHATSAPP) */}
-      <div className="fixed bottom-5 right-5 z-40 flex items-center bg-white/95 dark:bg-[#131f37]/95 p-1 rounded-full shadow-2xl border border-slate-200 dark:border-[#23375e]">
-        <button
-          type="button"
-          onClick={() => {
-            if (totalCartItems > 0) {
-              setIsCartModalOpen(true);
-            } else {
-              document
-                .getElementById('catalogo')
-                ?.scrollIntoView({ behavior: 'smooth' });
-            }
-          }}
-          aria-label="Ir para o catálogo"
-          className="relative w-11 h-11 rounded-full bg-gradient-to-br from-[#1A56DB] to-[#0284c7] text-white flex items-center justify-center transition hover:scale-105 cursor-pointer"
-        >
-          <LayoutGrid className="w-5 h-5" />
-          {totalCartItems > 0 && (
-            <span className="absolute -top-1 -left-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center">
-              {totalCartItems}
-            </span>
-          )}
-        </button>
+      {!isCartModalOpen && !isPromoModalOpen && !isTermsModalOpen && (
+        <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex items-center bg-white/95 dark:bg-[#131f37]/95 p-1 rounded-full shadow-2xl border border-slate-200 dark:border-[#23375e]">
+          <button
+            type="button"
+            onClick={() => {
+              if (totalCartItems > 0) {
+                setIsCartModalOpen(true);
+              } else {
+                document
+                  .getElementById('catalogo')
+                  ?.scrollIntoView({ behavior: 'smooth' });
+              }
+            }}
+            aria-label="Ir para o catálogo"
+            className="relative w-11 h-11 rounded-full bg-gradient-to-br from-[#1A56DB] to-[#0284c7] text-white flex items-center justify-center transition hover:scale-105 cursor-pointer"
+          >
+            <LayoutGrid className="w-5 h-5" />
+            {totalCartItems > 0 && (
+              <span className="absolute -top-1 -left-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center">
+                {totalCartItems}
+              </span>
+            )}
+          </button>
 
-        <a
-          href={`https://api.whatsapp.com/send?phone=${STORE_CONFIG.whatsappNumber}&text=${encodeURIComponent('Olá! Vim pelo site da Superlimpo e quero atendimento.')}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Chamar no WhatsApp"
-          className="ml-1 w-12 h-12 rounded-full bg-[#22c55e] hover:bg-[#16a34a] text-white flex items-center justify-center shadow-lg transition hover:scale-105"
-        >
-          <WhatsAppSvg className="w-6 h-6" />
-        </a>
-      </div>
+          <a
+            href={`https://api.whatsapp.com/send?phone=${STORE_CONFIG.whatsappNumber}&text=${encodeURIComponent('Olá! Vim pelo site da Superlimpo e quero atendimento.')}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Chamar no WhatsApp"
+            className="ml-1 w-12 h-12 rounded-full bg-[#22c55e] hover:bg-[#16a34a] text-white flex items-center justify-center shadow-lg transition hover:scale-105"
+          >
+            <WhatsAppSvg className="w-6 h-6" />
+          </a>
+        </div>
+      )}
     </div>
   );
 }
